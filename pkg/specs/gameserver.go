@@ -3,6 +3,7 @@ package specs
 import (
 	"fmt"
 
+	appsv1 "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -14,11 +15,63 @@ import (
 	"github.com/idebeijer/gameserver-operator/pkg/utils"
 )
 
+// DataVolumeName names the StatefulSet's volume claim template and the volume
+// mounted at /data. The StatefulSet controller names the pod's claim
+// "data-<statefulset>-0".
+const DataVolumeName = "data"
+
+// VolumeClaimTemplate is the persistent storage a LinuxGSM StatefulSet claims for its pod.
+type VolumeClaimTemplate struct {
+	Size             resource.Quantity
+	StorageClassName *string
+}
+
+// DesiredLinuxGSMVolumeClaimTemplate returns the storage gs asks for, or nil
+// when gs disables storage.
+func DesiredLinuxGSMVolumeClaimTemplate(gs *gamesv1alpha1.GameServer) *VolumeClaimTemplate {
+	if gs.Spec.Storage != nil && gs.Spec.Storage.Enabled != nil && !*gs.Spec.Storage.Enabled {
+		return nil
+	}
+
+	claim := &VolumeClaimTemplate{Size: resource.MustParse("10Gi")}
+	if gs.Spec.Storage != nil {
+		if gs.Spec.Storage.Size != "" {
+			claim.Size = resource.MustParse(gs.Spec.Storage.Size)
+		}
+		claim.StorageClassName = gs.Spec.Storage.StorageClassName
+	}
+	return claim
+}
+
+// LinuxGSMVolumeClaimTemplateOf returns the data claim template sts carries, or
+// nil when it has none.
+func LinuxGSMVolumeClaimTemplateOf(sts *appsv1.StatefulSet) *VolumeClaimTemplate {
+	for _, vct := range sts.Spec.VolumeClaimTemplates {
+		if vct.Name == DataVolumeName {
+			return &VolumeClaimTemplate{
+				Size:             vct.Spec.Resources.Requests[v1.ResourceStorage],
+				StorageClassName: vct.Spec.StorageClassName,
+			}
+		}
+	}
+	return nil
+}
+
+// BuildLinuxGSMGameServerStatefulSet builds the StatefulSet gs asks for.
 func BuildLinuxGSMGameServerStatefulSet(gs *gamesv1alpha1.GameServer) *appsv1ac.StatefulSetApplyConfiguration {
-	storageEnabled := linuxGSMStorageEnabled(gs)
-	container := buildLinuxGSMContainer(gs, storageEnabled)
+	return BuildLinuxGSMGameServerStatefulSetWithClaim(gs, DesiredLinuxGSMVolumeClaimTemplate(gs))
+}
+
+// BuildLinuxGSMGameServerStatefulSetWithClaim builds the StatefulSet for gs with
+// claim in place of the storage gs asks for, and without storage when claim is
+// nil. Pass the template an existing StatefulSet has: the API server rejects
+// any change to it.
+func BuildLinuxGSMGameServerStatefulSetWithClaim(
+	gs *gamesv1alpha1.GameServer, claim *VolumeClaimTemplate,
+) *appsv1ac.StatefulSetApplyConfiguration {
+	container := buildLinuxGSMContainer(gs, claim != nil)
 	podSpec := buildLinuxGSMPodSpec(container)
-	stsSpec := buildLinuxGSMStatefulSetSpec(gs, podSpec, storageEnabled)
+	stsSpec := buildLinuxGSMStatefulSetSpec(gs, podSpec, claim)
 
 	sts := appsv1ac.StatefulSet(gs.Name, gs.Namespace).
 		WithLabels(map[string]string{}).
@@ -26,13 +79,6 @@ func BuildLinuxGSMGameServerStatefulSet(gs *gamesv1alpha1.GameServer) *appsv1ac.
 		WithSpec(stsSpec)
 
 	return sts
-}
-
-func linuxGSMStorageEnabled(gs *gamesv1alpha1.GameServer) bool {
-	if gs.Spec.Storage != nil && gs.Spec.Storage.Enabled != nil {
-		return *gs.Spec.Storage.Enabled
-	}
-	return true
 }
 
 func buildLinuxGSMContainer(gs *gamesv1alpha1.GameServer, storageEnabled bool) *corev1ac.ContainerApplyConfiguration {
@@ -85,7 +131,7 @@ func buildLinuxGSMContainer(gs *gamesv1alpha1.GameServer, storageEnabled bool) *
 	if storageEnabled {
 		container.WithVolumeMounts(
 			corev1ac.VolumeMount().
-				WithName("data").
+				WithName(DataVolumeName).
 				WithMountPath("/data"),
 		)
 	}
@@ -111,7 +157,7 @@ func buildLinuxGSMPodSpec(container *corev1ac.ContainerApplyConfiguration) *core
 
 func buildLinuxGSMStatefulSetSpec(gs *gamesv1alpha1.GameServer,
 	podSpec *corev1ac.PodSpecApplyConfiguration,
-	storageEnabled bool,
+	claim *VolumeClaimTemplate,
 ) *appsv1ac.StatefulSetSpecApplyConfiguration {
 	stsSpec := appsv1ac.StatefulSetSpec().
 		WithReplicas(linuxGSMReplicas(gs)).
@@ -124,8 +170,8 @@ func buildLinuxGSMStatefulSetSpec(gs *gamesv1alpha1.GameServer,
 				WithSpec(podSpec),
 		)
 
-	if storageEnabled {
-		stsSpec.WithVolumeClaimTemplates(buildLinuxGSMVolumeClaimTemplate(gs))
+	if claim != nil {
+		stsSpec.WithVolumeClaimTemplates(claim.applyConfiguration(gs.Namespace))
 	}
 
 	return stsSpec
@@ -137,25 +183,20 @@ func linuxGSMReplicas(gs *gamesv1alpha1.GameServer) int32 {
 	return min(gs.Spec.Replicas, 1)
 }
 
-func buildLinuxGSMVolumeClaimTemplate(gs *gamesv1alpha1.GameServer) *corev1ac.PersistentVolumeClaimApplyConfiguration {
-	storageSize := "10Gi"
-	if gs.Spec.Storage != nil && gs.Spec.Storage.Size != "" {
-		storageSize = gs.Spec.Storage.Size
-	}
-
+func (c *VolumeClaimTemplate) applyConfiguration(namespace string) *corev1ac.PersistentVolumeClaimApplyConfiguration {
 	pvcSpec := corev1ac.PersistentVolumeClaimSpec().
 		WithAccessModes(v1.ReadWriteOnce).
 		WithResources(corev1ac.VolumeResourceRequirements().
 			WithRequests(v1.ResourceList{
-				v1.ResourceStorage: resource.MustParse(storageSize),
+				v1.ResourceStorage: c.Size,
 			}),
 		)
 
-	if gs.Spec.Storage != nil && gs.Spec.Storage.StorageClassName != nil {
-		pvcSpec.WithStorageClassName(*gs.Spec.Storage.StorageClassName)
+	if c.StorageClassName != nil {
+		pvcSpec.WithStorageClassName(*c.StorageClassName)
 	}
 
-	return corev1ac.PersistentVolumeClaim("data", gs.Namespace).
+	return corev1ac.PersistentVolumeClaim(DataVolumeName, namespace).
 		WithSpec(pvcSpec)
 }
 

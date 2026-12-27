@@ -3,6 +3,8 @@ package controller
 import (
 	"context"
 
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	metav1ac "k8s.io/client-go/applyconfigurations/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -32,7 +34,12 @@ func (r *GameServerReconciler) reconcileGameServerStatefulSet(ctx context.Contex
 }
 
 func (r *GameServerReconciler) reconcileLinuxGSMGameServerStatefulSet(ctx context.Context, gs *gamesv1alpha1.GameServer) error {
-	stsApply := specs.BuildLinuxGSMGameServerStatefulSet(gs)
+	claim, cond, err := r.reconcileStorage(ctx, gs)
+	if err != nil {
+		return err
+	}
+
+	stsApply := specs.BuildLinuxGSMGameServerStatefulSetWithClaim(gs, claim)
 	stsApply.WithOwnerReferences(metav1ac.OwnerReference().
 		WithAPIVersion(gs.APIVersion).
 		WithKind(gs.Kind).
@@ -49,7 +56,16 @@ func (r *GameServerReconciler) reconcileLinuxGSMGameServerStatefulSet(ctx contex
 		return err
 	}
 
-	return nil
+	return r.setCondition(ctx, gs, cond)
+}
+
+// setCondition records cond on gs's status, writing only when it changed.
+func (r *GameServerReconciler) setCondition(ctx context.Context, gs *gamesv1alpha1.GameServer, cond metav1.Condition) error {
+	cond.ObservedGeneration = gs.Generation
+	if !meta.SetStatusCondition(&gs.Status.Conditions, cond) {
+		return nil
+	}
+	return r.Status().Update(ctx, gs)
 }
 
 func (r *GameServerReconciler) reconcileGameServerService(ctx context.Context, gs *gamesv1alpha1.GameServer) error {

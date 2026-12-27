@@ -176,20 +176,27 @@ type ServicePort struct {
 	NodePort int32 `json:"nodePort,omitempty"`
 }
 
+// ConditionStorageSynced is the condition type that reports whether the
+// GameServer's volumes match spec.storage. See GameServerStatus.Conditions.
+const ConditionStorageSynced = "StorageSynced"
+
 // GameServerStatus defines the observed state of GameServer.
 type GameServerStatus struct {
 	// For Kubernetes API conventions, see:
 	// https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
 
 	// conditions represent the current state of the GameServer resource.
-	// Each condition has a unique type and reflects the status of a specific aspect of the resource.
 	//
-	// Standard condition types include:
-	// - "Available": the resource is fully functional
-	// - "Progressing": the resource is being created or updated
-	// - "Degraded": the resource failed to reach or maintain its desired state
-	//
-	// The status of each condition is one of True, False, or Unknown.
+	// "StorageSynced" reports whether the game server's volume matches spec.storage.
+	// A StatefulSet cannot change its volume claim template after creation, so a
+	// larger size expands the existing volume in place, and other changes leave
+	// the volume as it is with status False and one of these reasons:
+	// - "ChangeUnsupported": storage was enabled or disabled, its class changed,
+	//   or its size shrank. Deleting the StatefulSet makes the operator recreate
+	//   it with the new storage; a new class or smaller size also needs the old
+	//   PersistentVolumeClaim deleted, which deletes the world data.
+	// - "ExpansionFailed": the cluster refused to expand the volume, for example
+	//   because its StorageClass does not set allowVolumeExpansion.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
