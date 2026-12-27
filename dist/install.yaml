@@ -87,8 +87,12 @@ spec:
                 type: string
               replicas:
                 default: 1
-                description: Replicas is the number of game server instances to run.
+                description: |-
+                  Replicas turns the game server on (1) or off (0). Off stops the server and
+                  keeps its storage. A GameServer runs one instance with its own world data:
+                  more replicas would be separate worlds behind one Service.
                 format: int32
+                maximum: 1
                 minimum: 0
                 type: integer
               resources:

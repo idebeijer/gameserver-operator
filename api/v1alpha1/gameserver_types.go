@@ -58,8 +58,11 @@ type GameServerSpec struct {
 	// +optional
 	GameConfigs *GameConfigs `json:"gameConfigs,omitempty"`
 
-	// Replicas is the number of game server instances to run.
+	// Replicas turns the game server on (1) or off (0). Off stops the server and
+	// keeps its storage. A GameServer runs one instance with its own world data:
+	// more replicas would be separate worlds behind one Service.
 	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=1
 	// +kubebuilder:default=1
 	// +optional
 	Replicas int32 `json:"replicas,omitempty"`

@@ -113,13 +113,8 @@ func buildLinuxGSMStatefulSetSpec(gs *gamesv1alpha1.GameServer,
 	podSpec *corev1ac.PodSpecApplyConfiguration,
 	storageEnabled bool,
 ) *appsv1ac.StatefulSetSpecApplyConfiguration {
-	replicaCount := int32(1)
-	if gs.Spec.Replicas == 0 {
-		replicaCount = 0
-	}
-
 	stsSpec := appsv1ac.StatefulSetSpec().
-		WithReplicas(replicaCount).
+		WithReplicas(linuxGSMReplicas(gs)).
 		WithSelector(metav1ac.LabelSelector().
 			WithMatchLabels(gameServerLabels(gs)),
 		).
@@ -134,6 +129,12 @@ func buildLinuxGSMStatefulSetSpec(gs *gamesv1alpha1.GameServer,
 	}
 
 	return stsSpec
+}
+
+// linuxGSMReplicas caps spec.replicas at 1 for objects stored before the CRD
+// set that maximum: a GameServer runs one instance.
+func linuxGSMReplicas(gs *gamesv1alpha1.GameServer) int32 {
+	return min(gs.Spec.Replicas, 1)
 }
 
 func buildLinuxGSMVolumeClaimTemplate(gs *gamesv1alpha1.GameServer) *corev1ac.PersistentVolumeClaimApplyConfiguration {
