@@ -6,7 +6,9 @@
     "helpers:pinGitHubActionDigests",
     ":semanticCommits"
   ],
-  "dependencyDashboard": true,
+  "dependencyDashboard": {
+    "enabled": true
+  },
   "labels": ["dependencies"],
   "postUpdateOptions": ["gomodTidy"],
   "ignorePaths": ["charts/chart/values.yaml"],
