@@ -58,8 +58,11 @@ type GameServerSpec struct {
 	// +optional
 	GameConfigs *GameConfigs `json:"gameConfigs,omitempty"`
 
-	// Replicas is the number of game server instances to run.
+	// Replicas turns the game server on (1) or off (0). Off stops the server and
+	// keeps its storage. A GameServer runs one instance with its own world data:
+	// more replicas would be separate worlds behind one Service.
 	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=1
 	// +kubebuilder:default=1
 	// +optional
 	Replicas int32 `json:"replicas,omitempty"`
@@ -173,20 +176,27 @@ type ServicePort struct {
 	NodePort int32 `json:"nodePort,omitempty"`
 }
 
+// ConditionStorageSynced is the condition type that reports whether the
+// GameServer's volumes match spec.storage. See GameServerStatus.Conditions.
+const ConditionStorageSynced = "StorageSynced"
+
 // GameServerStatus defines the observed state of GameServer.
 type GameServerStatus struct {
 	// For Kubernetes API conventions, see:
 	// https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
 
 	// conditions represent the current state of the GameServer resource.
-	// Each condition has a unique type and reflects the status of a specific aspect of the resource.
 	//
-	// Standard condition types include:
-	// - "Available": the resource is fully functional
-	// - "Progressing": the resource is being created or updated
-	// - "Degraded": the resource failed to reach or maintain its desired state
-	//
-	// The status of each condition is one of True, False, or Unknown.
+	// "StorageSynced" reports whether the game server's volume matches spec.storage.
+	// A StatefulSet cannot change its volume claim template after creation, so a
+	// larger size expands the existing volume in place, and other changes leave
+	// the volume as it is with status False and one of these reasons:
+	// - "ChangeUnsupported": storage was enabled or disabled, its class changed,
+	//   or its size shrank. Deleting the StatefulSet makes the operator recreate
+	//   it with the new storage; a new class or smaller size also needs the old
+	//   PersistentVolumeClaim deleted, which deletes the world data.
+	// - "ExpansionFailed": the cluster refused to expand the volume, for example
+	//   because its StorageClass does not set allowVolumeExpansion.
 	// +listType=map
 	// +listMapKey=type
 	// +optional

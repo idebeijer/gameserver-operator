@@ -131,6 +131,76 @@ var _ = Describe("GameServer Controller", func() {
 	})
 })
 
+var _ = Describe("GameServer spec.replicas", func() {
+	It("rejects more than one replica", func(ctx SpecContext) {
+		gs := &gamesv1alpha1.GameServer{
+			ObjectMeta: metav1.ObjectMeta{GenerateName: "replicas-", Namespace: testNamespace},
+			Spec:       gamesv1alpha1.GameServerSpec{GameName: "mc", Replicas: 3},
+		}
+
+		err := k8sClient.Create(ctx, gs)
+
+		Expect(errors.IsInvalid(err)).To(BeTrue(), "expected Invalid, got %v", err)
+	})
+
+	It("turns the game server off and on again", func(ctx SpecContext) {
+		key := createGameServer(ctx, gamesv1alpha1.GameServerSpec{})
+		reconcileGameServer(ctx, key)
+		Expect(getStatefulSet(ctx, key).Spec.Replicas).To(HaveValue(Equal(int32(1))))
+
+		patchGameServer(ctx, key, `{"spec":{"replicas":0}}`)
+		reconcileGameServer(ctx, key)
+		Expect(getStatefulSet(ctx, key).Spec.Replicas).To(HaveValue(Equal(int32(0))))
+
+		patchGameServer(ctx, key, `{"spec":{"replicas":1}}`)
+		reconcileGameServer(ctx, key)
+		Expect(getStatefulSet(ctx, key).Spec.Replicas).To(HaveValue(Equal(int32(1))))
+	})
+})
+
+// createGameServer creates a Minecraft GameServer with spec and a generated
+// name, and removes it and its StatefulSet when the spec ends: envtest runs no
+// garbage collector.
+func createGameServer(ctx context.Context, spec gamesv1alpha1.GameServerSpec) types.NamespacedName {
+	GinkgoHelper()
+	spec.GameName = "mc"
+	gs := &gamesv1alpha1.GameServer{
+		ObjectMeta: metav1.ObjectMeta{GenerateName: "gs-", Namespace: testNamespace},
+		Spec:       spec,
+	}
+	Expect(k8sClient.Create(ctx, gs)).To(Succeed())
+	key := ctrlclient.ObjectKeyFromObject(gs)
+
+	DeferCleanup(func(ctx SpecContext) {
+		Expect(ctrlclient.IgnoreNotFound(k8sClient.Delete(ctx, gs))).To(Succeed())
+		sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}}
+		Expect(ctrlclient.IgnoreNotFound(k8sClient.Delete(ctx, sts))).To(Succeed())
+	})
+	return key
+}
+
+// patchGameServer applies a JSON merge patch. A typed update cannot set
+// replicas to 0: the field has omitempty, so the API server defaults it to 1.
+func patchGameServer(ctx context.Context, key types.NamespacedName, patch string) {
+	GinkgoHelper()
+	gs := &gamesv1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}}
+	Expect(k8sClient.Patch(ctx, gs, ctrlclient.RawPatch(types.MergePatchType, []byte(patch)))).To(Succeed())
+}
+
+func reconcileGameServer(ctx context.Context, key types.NamespacedName) {
+	GinkgoHelper()
+	r := &GameServerReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+	_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+	Expect(err).NotTo(HaveOccurred())
+}
+
+func getStatefulSet(ctx context.Context, key types.NamespacedName) *appsv1.StatefulSet {
+	GinkgoHelper()
+	sts := &appsv1.StatefulSet{}
+	Expect(k8sClient.Get(ctx, key, sts)).To(Succeed())
+	return sts
+}
+
 func newGameServer(overrides ...func(*gamesv1alpha1.GameServer)) *gamesv1alpha1.GameServer {
 	gs := &gamesv1alpha1.GameServer{
 		ObjectMeta: metav1.ObjectMeta{

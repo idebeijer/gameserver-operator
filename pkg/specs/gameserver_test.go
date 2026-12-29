@@ -17,6 +17,19 @@ import (
 
 var _ = Describe("LinuxGSM spec builders", func() {
 	Describe("BuildLinuxGSMGameServerStatefulSet", func() {
+		DescribeTable("maps spec.replicas to an on/off switch",
+			func(replicas, want int32) {
+				gs := newGameServer(func(gs *gamesv1alpha1.GameServer) { gs.Spec.Replicas = replicas })
+
+				statefulSet := specs.BuildLinuxGSMGameServerStatefulSet(gs)
+
+				Expect(statefulSet.Spec.Replicas).To(HaveValue(Equal(want)))
+			},
+			Entry("off", int32(0), int32(0)),
+			Entry("on", int32(1), int32(1)),
+			Entry("more than one, stored before the CRD's maximum of 1", int32(3), int32(1)),
+		)
+
 		It("builds a stateful set with persistent storage and secure defaults", func() {
 			gs := newGameServer()
 
